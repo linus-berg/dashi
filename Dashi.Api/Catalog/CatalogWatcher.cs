@@ -66,6 +66,9 @@ public sealed class CatalogWatcher : BackgroundService {
 
   protected override async Task ExecuteAsync(CancellationToken stopping) {
     TimeSpan poll = TimeSpan.FromSeconds(options_.PollSeconds);
+    TimeSpan debounce = TimeSpan.FromMilliseconds(
+      Math.Max(0, options_.DebounceMilliseconds)
+    );
     if (watcher_ == null && poll <= TimeSpan.Zero) {
       logger_.LogInformation("Config reloading is disabled");
       return;
@@ -77,16 +80,24 @@ public sealed class CatalogWatcher : BackgroundService {
         if (signaled) {
           // Let multi-step writes finish, then handle the burst of events
           // as one change.
-          await Task.Delay(
-            TimeSpan.FromMilliseconds(options_.DebounceMilliseconds),
-            time_,
-            stopping
-          );
+          await Task.Delay(debounce, time_, stopping);
           signal_.Reader.TryRead(out _);
         }
 
-        if (store_.HasChanged()) {
+        if (!store_.HasChanged()) {
+          continue;
+        }
+
+        // Reload only once the files have stopped changing, so that a file
+        // being written in place (truncated, then filled) isn't read half
+        // way and reported as broken. A change still in progress is picked
+        // up by its next event or poll.
+        string before = store_.CurrentFingerprint();
+        await Task.Delay(debounce, time_, stopping);
+        if (store_.CurrentFingerprint() == before) {
           store_.Reload();
+        } else {
+          Signal();
         }
       } catch (OperationCanceledException) when (stopping
                                                    .IsCancellationRequested) {

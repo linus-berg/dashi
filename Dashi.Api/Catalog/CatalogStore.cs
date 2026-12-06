@@ -59,8 +59,12 @@ public sealed class CatalogStore {
   /// <summary>True when the config or CA files differ from what was last read.</summary>
   public bool HasChanged() {
     LoadState? state = State;
-    return state == null ||
-           Loader.Fingerprint(state.ReferencedFiles) != state.Fingerprint;
+    return state == null || CurrentFingerprint() != state.Fingerprint;
+  }
+
+  /// <summary>Hash of the config and CA files as they are on disk now.</summary>
+  public string CurrentFingerprint() {
+    return Loader.Fingerprint(State?.ReferencedFiles ?? []);
   }
 
   /// <summary>Loads the config file; swaps it in when it has no problems.</summary>

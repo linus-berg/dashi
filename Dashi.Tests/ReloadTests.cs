@@ -199,16 +199,20 @@ public sealed class ReloadTests : IDisposable {
 
     await File.WriteAllTextAsync(files_.ConfigPath, "title: [broken");
     DateTime deadline = DateTime.UtcNow + S_WAIT_;
-    while (store.State!.Success) {
+    while (store.State!.Success ||
+           !store.State.Problems[0]
+                 .Message.StartsWith(
+                   "YAML syntax error",
+                   StringComparison.Ordinal
+                 )) {
       Assert.True(
         DateTime.UtcNow < deadline,
-        "the invalid edit was not noticed"
+        $"the invalid edit was not reported: {string.Join("; ", store.State.Problems)}"
       );
       await Task.Delay(25);
     }
 
     Assert.Equal("Good", store.Current.Title);
-    Assert.StartsWith("YAML syntax error", store.State.Problems[0].Message);
     await watcher.StopAsync(CancellationToken.None);
   }
 
