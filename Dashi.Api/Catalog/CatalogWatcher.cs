@@ -28,6 +28,7 @@ public sealed class CatalogWatcher : BackgroundService {
 
   private readonly CatalogStore store_;
   private readonly TimeProvider time_;
+  private FileSystemWatcher? watcher_;
 
   public CatalogWatcher(CatalogStore store,
                         IOptions<DashiOptions> options,
@@ -49,13 +50,23 @@ public sealed class CatalogWatcher : BackgroundService {
       }
     }
 
+    // Created here, not in ExecuteAsync: since .NET 10 that runs on a
+    // background thread, and a change made before the watcher exists would
+    // go unnoticed (without polling). One check right away covers changes
+    // between the load above and now.
+    watcher_ = options_.Watch ? CreateWatcher() : null;
+    Signal();
     await base.StartAsync(cancellation);
   }
 
+  public override void Dispose() {
+    watcher_?.Dispose();
+    base.Dispose();
+  }
+
   protected override async Task ExecuteAsync(CancellationToken stopping) {
-    using FileSystemWatcher? watcher = options_.Watch ? CreateWatcher() : null;
     TimeSpan poll = TimeSpan.FromSeconds(options_.PollSeconds);
-    if (watcher == null && poll <= TimeSpan.Zero) {
+    if (watcher_ == null && poll <= TimeSpan.Zero) {
       logger_.LogInformation("Config reloading is disabled");
       return;
     }
