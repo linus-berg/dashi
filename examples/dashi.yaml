@@ -1,0 +1,345 @@
+# Dashi example config: a developer portal for an organisation that runs its
+# own mirrors of package registries, container registries and downloads, and
+# points the public names (registry.npmjs.org, ghcr.io, ...) at them in its
+# DNS. Every name below is a placeholder on corp.example; replace them with
+# yours.
+#
+# Check it before deploying:
+#
+#   docker run --rm -v "$PWD/examples:/etc/dashi:ro" \
+#     ghcr.io/linus-berg/dashi/api --validate /etc/dashi/dashi.yaml
+#
+# Relative paths (ca[].file) are relative to this file; icon files are looked
+# up in ./icons (or DASHI_ICONS). See the README for every field.
+
+title: Developer services
+
+notice:
+  level: warning
+  text: "Scheduled maintenance on **Saturday 08:00–09:00 UTC**: installs may fail for a few minutes."
+
+# Headings in this order; categories not listed here follow.
+categories:
+  - Package registries
+  - Containers and charts
+  - Source code
+  - Files
+  - Developer tools
+  - Internal systems
+
+# Where to ask for anything that isn't mirrored (ecosystems can override it).
+request: https://requests.corp.example/
+
+services:
+  npm-registry:
+    title: npm registry
+    url: https://npm.corp.example
+    # health defaults to /health/ready on the service's host.
+    icon: mirror.svg
+    protocol: npm
+    description: Mirror of registry.npmjs.org.
+
+  nuget-server:
+    title: NuGet server
+    url: https://nuget.corp.example
+    icon: mirror.svg
+    protocol: nuget
+    description: Mirror of api.nuget.org.
+
+  plugin-repository:
+    title: JetBrains plugin repository
+    url: https://plugins.corp.example
+    health: /health
+    icon: mirror.svg
+    protocol: jetbrains
+    description: Mirror of the JetBrains Marketplace.
+
+  container-registry:
+    title: Container registry
+    url: https://registry.corp.example
+    icon: box
+    protocol: oci
+    description: Mirror of the public container registries.
+
+  chart-repository:
+    title: Helm chart repository
+    url: https://charts.corp.example
+    icon: chart
+    description: Copies of public Helm chart repositories.
+
+  git-mirror:
+    title: Git mirror
+    url: https://git.corp.example
+    icon: git-repo
+    description: Read-only copies of public Git repositories.
+
+  file-archive:
+    title: File archive
+    url: https://files.corp.example
+    icon: archive
+    description: Files that build tools download (Maven, Gradle, Node.js, Kubernetes, release assets).
+
+ecosystems:
+  npm:
+    title: npm
+    category: Package registries
+    icon: cube
+    service: npm-registry
+    description: npm, npx, Yarn, pnpm and bun with their stock configuration.
+    clients: [npm, npx, Yarn classic, Yarn berry, pnpm, bun]
+    domains:
+      - host: registry.npmjs.org
+        probe: /-/ping
+      - host: registry.yarnpkg.com
+        note: Yarn's default registry.
+        probe: /-/ping
+    setup:
+      - label: Node.js doesn't use the OS certificate store by default
+        code: export NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/corp-root-ca.crt
+      - label: Or, with Node.js 22.15+ and the CA in the OS store
+        code: export NODE_OPTIONS=--use-system-ca
+      - label: In build images
+        code: ENV NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/corp-root-ca.crt
+    notes: |
+      Only packages that have been mirrored can be installed. Lockfiles keep
+      working as long as every package in them is mirrored.
+    limitations:
+      - Publishing and logging in are not possible.
+
+  nuget:
+    title: NuGet
+    category: Package registries
+    icon: layers
+    service: nuget-server
+    description: dotnet restore, Visual Studio and Rider with the stock nuget.org source.
+    clients: [dotnet CLI, Visual Studio, Rider]
+    domains:
+      - host: api.nuget.org
+        probe: /v3/index.json
+    setup:
+      - label: If restores are slow or warn about certificate revocation checks
+        code: export NUGET_CERT_REVOCATION_MODE=offline
+      - label: Images that run dotnet restore need the CA too
+        code: |
+          COPY corp-root-ca.crt /usr/local/share/ca-certificates/
+          RUN update-ca-certificates
+    limitations:
+      - Pushing packages to nuget.org is not possible.
+
+  jetbrains:
+    title: JetBrains plugins
+    category: Package registries
+    icon: code
+    service: plugin-repository
+    description: The IDE's Marketplace tab and plugin updates, with no IDE configuration.
+    clients: [IntelliJ IDEA, WebStorm, PyCharm, Rider, GoLand, CLion]
+    domains:
+      - plugins.jetbrains.com
+      - downloads.marketplace.jetbrains.com
+    setup:
+      - label: Headless plugin installs (CI, image builds) use only the JVM's trust store
+        code: -Djavax.net.ssl.trustStore=/path/to/truststore.jks -Djavax.net.ssl.trustStorePassword=changeit
+        note: The IDE itself trusts the OS store.
+    limitations:
+      - Other JetBrains services (IDE updates, accounts) use other host names and are not mirrored.
+
+  containers:
+    title: Container images
+    category: Containers and charts
+    icon: box
+    service: container-registry
+    description: docker pull, FROM in Dockerfiles, Kubernetes, Podman and skopeo with stock configuration.
+    clients: [Docker, BuildKit, containerd, Kubernetes, Podman, skopeo, crane, Helm (OCI)]
+    domains:
+      - host: registry-1.docker.io
+        note: Docker Hub (docker.io/library/nginx and friends).
+        probe: /v2/
+      - host: index.docker.io
+      - host: docker.io
+      - host: ghcr.io
+        probe: /v2/
+      - host: quay.io
+        probe: /v2/
+      - host: gcr.io
+        probe: /v2/
+      - host: registry.k8s.io
+        probe: /v2/
+      - host: mcr.microsoft.com
+        probe: /v2/
+      - host: public.ecr.aws
+        probe: /v2/
+    setup:
+      - label: Docker uses the OS store; restart the daemon after installing the CA
+        code: sudo systemctl restart docker
+      - label: Or trust the CA for one registry only
+        code: |
+          sudo mkdir -p /etc/docker/certs.d/ghcr.io
+          sudo cp corp-root-ca.crt /etc/docker/certs.d/ghcr.io/ca.crt
+    limitations:
+      - Only mirrored images and tags can be pulled.
+
+  helm:
+    title: Helm charts
+    category: Containers and charts
+    icon: chart
+    service: chart-repository
+    description: Classic chart repositories (index.yaml) under their public addresses.
+    clients: [helm]
+    domains:
+      - prometheus-community.github.io/helm-charts
+      - grafana.github.io/helm-charts
+      - kubernetes.github.io/ingress-nginx
+      - charts.jetstack.io
+    setup:
+      - label: Add repositories as usual
+        code: helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+      - label: OCI charts come from the container registry
+        code: helm pull oci://ghcr.io/org/charts/app --version 1.2.3
+
+  git:
+    title: Git
+    category: Source code
+    icon: git-branch
+    service: git-mirror
+    description: Clone mirrored repositories by their public URLs.
+    clients: [git, Go modules]
+    domains:
+      - github.com
+      - gitlab.com
+      - host: raw.githubusercontent.com
+        note: Raw files of mirrored repositories.
+    setup:
+      - label: On Windows, let Git use the Windows certificate store
+        code: git config --global http.sslBackend schannel
+    limitations:
+      - Only mirrored repositories can be cloned, and only read.
+
+  downloads:
+    title: Release downloads
+    category: Files
+    icon: download
+    service: file-archive
+    description: GitHub release assets, which github.com redirects to githubusercontent.com hosts.
+    domains:
+      - host: "*.githubusercontent.com"
+        note: Release assets and other GitHub downloads.
+        probe: https://objects.githubusercontent.com/
+
+  maven:
+    title: Maven
+    category: Package registries
+    icon: properties
+    service: file-archive
+    description: Maven Central for Maven and Gradle builds.
+    clients: [Maven, Gradle]
+    domains:
+      - host: repo.maven.apache.org
+        probe: /maven2/
+      - host: repo1.maven.org
+        probe: /maven2/
+
+  gradle:
+    title: Gradle
+    category: Package registries
+    icon: build
+    service: file-archive
+    description: Gradle distributions for the wrapper, and the plugin portal.
+    clients: [Gradle wrapper, Gradle]
+    domains:
+      - host: services.gradle.org
+        note: Gradle distributions (the wrapper's distributionUrl).
+        probe: /distributions/
+      - host: plugins.gradle.org
+        note: The plugin portal.
+        probe: /m2/
+
+  nodejs:
+    title: Node.js downloads
+    category: Files
+    icon: cloud-download
+    service: file-archive
+    description: Node.js releases and headers.
+    clients: [nvm, fnm, Volta, node-gyp]
+    domains:
+      - host: nodejs.org
+        probe: /dist/
+
+  kubernetes:
+    title: Kubernetes downloads
+    category: Files
+    icon: globe-network
+    service: file-archive
+    description: kubectl and other Kubernetes release binaries.
+    clients: [curl, kubeadm]
+    domains:
+      - dl.k8s.io
+      - cdn.dl.k8s.io
+
+links:
+  - title: CyberChef
+    url: https://cyberchef.corp.example
+    category: Developer tools
+    description: Encode, decode, compress and analyse data.
+    icon: lab-test
+    health: true
+    featured: true
+    keywords: [base64, hex, hash, jwt, decode]
+
+  - title: draw.io
+    url: https://drawio.corp.example
+    category: Developer tools
+    description: Diagrams and flowcharts.
+    icon: diagram-tree
+    health: true
+    keywords: [diagram, uml]
+
+  - title: Excalidraw
+    url: https://excalidraw.corp.example
+    category: Developer tools
+    description: Hand-drawn style whiteboard.
+    icon: draw
+    health: true
+    keywords: [whiteboard, sketch]
+
+  - title: IT-Tools
+    url: https://it-tools.corp.example
+    category: Developer tools
+    description: Converters and generators for UUIDs, JSON, cron, hashes and more.
+    icon: wrench
+    health: true
+    keywords: [uuid, json, cron, regex]
+
+  - title: Issue tracker
+    url: https://issues.corp.example
+    category: Internal systems
+    description: Bugs, tasks and requests.
+    icon: issue
+    featured: true
+
+  - title: Wiki
+    url: https://wiki.corp.example
+    category: Internal systems
+    description: Team documentation and how-tos.
+    icon: book
+    featured: true
+
+  - title: Build server
+    url: https://ci.corp.example
+    category: Internal systems
+    description: CI pipelines and build agents.
+    icon: build
+    featured: true
+
+  - title: Request packages
+    url: https://requests.corp.example
+    category: Internal systems
+    description: Ask for packages, images and files that aren't mirrored yet.
+    icon: import
+    featured: true
+    keywords: [request, missing, import]
+
+ca:
+  - name: corp-root-ca
+    title: Corp Example Root CA
+    file: ca/corp-root-ca.crt
+    description: Signs the certificates of every internal service and of the public names above.

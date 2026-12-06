@@ -1,0 +1,92 @@
+# Checks every pull request (and main): builds and tests the API and the web
+# UI, validates the example config, lints the workflows and builds the image
+# for both platforms.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # Warnings are errors (TreatWarningsAsErrors in the projects).
+      - name: Build
+        run: dotnet build Dashi.sln -c Release
+
+      - name: Test
+        run: dotnet test Dashi.sln -c Release --no-build
+
+      - name: Validate the example config
+        run: |
+          deploy/demo-ca.sh
+          dotnet run --project Dashi.Api -c Release --no-build -- \
+            --validate "$PWD/examples/dashi.yaml"
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashi-web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Install
+        run: |
+          npm install --global yarn@1.22.22
+          yarn install --frozen-lockfile --non-interactive
+
+      - name: Type check, ESLint and Prettier
+        run: yarn lint
+
+      - name: Test
+        run: yarn test
+
+      - name: Build
+        run: yarn build
+
+  workflows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      # Tests already ran in the jobs above.
+      - name: Build both platforms
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: SKIP_TESTS=true
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

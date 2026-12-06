@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="Which ecosystems and public domains work on this network, which internal service answers each, and how to set up a machine."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32" />
+    <title>Dashi</title>
+  </head>
+  <body>
+    <!-- Applies the saved or system theme before the app loads (no inline
+         scripts: the Content-Security-Policy forbids them). -->
+    <script vite-ignore src="/theme-init.js"></script>
+    <noscript>Dashi needs JavaScript.</noscript>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

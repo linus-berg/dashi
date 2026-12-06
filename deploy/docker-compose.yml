@@ -1,0 +1,41 @@
+# Dashi with the example config, the example icons and a throwaway CA:
+#
+#   deploy/demo-ca.sh                                   # examples/ca/corp-root-ca.crt
+#   docker compose -f deploy/docker-compose.yml up -d
+#   curl http://localhost:8080/health/ready
+#
+# For your own deployment, mount a directory with your dashi.yaml, its icons
+# and your CA certificate instead of ../examples.
+services:
+  dashi:
+    image: ghcr.io/linus-berg/dashi/api:latest
+    # build: { context: .. }
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      - "8080:8080"
+      # - "443:8443"
+    environment:
+      DASHI_CONFIG: /etc/dashi/dashi.yaml
+      # Icons default to the icons directory next to the config.
+      # DASHI_ICONS: /etc/dashi/icons
+      # Dashi's own health checks trust the internal CA in addition to the
+      # system CAs.
+      SSL_CERT_DIR: /etc/ssl/certs:/etc/dashi/ca
+      # TLS in Dashi itself (otherwise terminate TLS at a reverse proxy):
+      # ASPNETCORE_HTTPS_PORTS: "8443"
+      # ASPNETCORE_Kestrel__Certificates__Default__Path: /certs/dashi.crt
+      # ASPNETCORE_Kestrel__Certificates__Default__KeyPath: /certs/dashi.key
+    volumes:
+      # Mount the directory, not the file: a file mount keeps showing the old
+      # file once an editor or deployment tool replaces it.
+      - ../examples:/etc/dashi:ro
+      # - ./certs:/certs:ro
+    healthcheck:
+      # The runtime image has no curl; use bash's /dev/tcp.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"ok\"' <&3"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
